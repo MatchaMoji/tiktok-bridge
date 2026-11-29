@@ -78,34 +78,33 @@ async function photoB64(s, url) {
     return null;
   }
 }
-function avatarUrl(user) {
-  if (!user || typeof user !== 'object') return null;
+function avatarUrl(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const sources = [payload, payload.user, payload.userDetails, payload.user_details]
+    .filter((x) => x && typeof x === 'object');
 
-  // TikTok connector v2/v3 protobuf User commonly exposes avatarThumb.urlList.
-  // Older/alternate payloads may expose profilePictureUrl(s), avatarMedium or url(s).
-  const candidates = [
-    user.avatarThumb,
-    user.avatarMedium,
-    user.avatarLarge,
-    user.profilePicture,
-    user.profilePictureUrl,
-    user.profilePictureUrls,
-    user.avatarUrl,
-  ];
-
-  for (const value of candidates) {
-    if (typeof value === 'string' && /^https?:\\/\\//i.test(value)) return value;
-    if (!value || typeof value !== 'object') continue;
-
-    for (const list of [value.urlList, value.urls, value.url, value.uriList]) {
-      if (Array.isArray(list)) {
-        const found = list.find((item) => typeof item === 'string' && /^https?:\\/\\//i.test(item));
-        if (found) return found;
+  for (const user of sources) {
+    const candidates = [
+      user.profilePictureUrl,
+      user.profilePictureUrls,
+      user.avatarThumb,
+      user.avatarMedium,
+      user.avatarLarge,
+      user.profilePicture,
+      user.avatarUrl,
+    ];
+    for (const value of candidates) {
+      if (typeof value === 'string' && /^https?:\/\//i.test(value)) return value;
+      if (!value || typeof value !== 'object') continue;
+      for (const list of [value.urlList, value.urls, value.url, value.uriList]) {
+        if (Array.isArray(list)) {
+          const found = list.find((item) => typeof item === 'string' && /^https?:\/\//i.test(item));
+          if (found) return found;
+        }
+        if (typeof list === 'string' && /^https?:\/\//i.test(list)) return list;
       }
-      if (typeof list === 'string' && /^https?:\\/\\//i.test(list)) return list;
     }
   }
-
   return null;
 }
 
@@ -140,7 +139,7 @@ function startConnection(s) {
     noteBusinessEvent(s, 'join', d);
     const { user, nickname } = who(d);
     if (!user) return;
-    push(s, { type: 'join', user, nickname, avatarB64: await photoB64(s, avatarUrl(d.user || d)) });
+    push(s, { type: 'join', user, nickname, avatarB64: await photoB64(s, avatarUrl(d)) });
   });
   conn.on(WebcastEvent.CHAT, async (d) => {
     noteBusinessEvent(s, 'chat', d);
@@ -150,7 +149,7 @@ function startConnection(s) {
       type: 'chat', user, nickname,
       // Modern protobuf payloads use content; older payloads use comment.
       text: String(d.content ?? d.comment ?? ''),
-      avatarB64: await photoB64(s, avatarUrl(d.user || d)),
+      avatarB64: await photoB64(s, avatarUrl(d)),
     });
   });
   conn.on(WebcastEvent.LIKE, async (d) => {
@@ -161,7 +160,7 @@ function startConnection(s) {
       type: 'like', user, nickname,
       likeCount: Number(d.likeCount ?? d.count ?? 1),
       totalLikeCount: Number(d.totalLikeCount ?? d.total ?? 0),
-      avatarB64: await photoB64(s, avatarUrl(d.user || d)),
+      avatarB64: await photoB64(s, avatarUrl(d)),
     });
   });
   conn.on(WebcastEvent.GIFT, (d) => {
