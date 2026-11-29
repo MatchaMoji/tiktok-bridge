@@ -87,10 +87,13 @@ function avatarUrl(user) {
 }
 
 function who(d) {
-  const u = d.user || d;
+  // Modern connector payloads use user.displayId; older payloads use user.uniqueId.
+  const u = (d && d.user) || d || {};
+  const user = u.displayId || u.uniqueId || d?.displayId || d?.uniqueId || '';
+  const nickname = u.nickname || d?.nickname || user || '';
   return {
-    user: String(u.uniqueId || d.uniqueId || ''),
-    nickname: String(u.nickname || d.nickname || u.uniqueId || d.uniqueId || ''),
+    user: String(user),
+    nickname: String(nickname),
   };
 }
 function startConnection(s) {
@@ -122,7 +125,8 @@ function startConnection(s) {
     if (!user) return;
     push(s, {
       type: 'chat', user, nickname,
-      text: String(d.comment || ''),
+      // Modern protobuf payloads use content; older payloads use comment.
+      text: String(d.content ?? d.comment ?? ''),
       avatarB64: await photoB64(s, avatarUrl(d.user || d)),
     });
   });
