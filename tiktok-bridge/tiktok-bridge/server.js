@@ -25,8 +25,31 @@ if (!API_KEY) {
   process.exit(1);
 }
 
-// sessions[username] = { conn, events: [{id, ...}], nextId, live, lastPoll, stopped, retryTimer, photoCache }
+// sessions[username] = { conn, events: [{id, ...}], nextId, live, lastPoll, stopped, retryTimer, photoCache, diagnostics }
 const sessions = new Map();
+
+function noteDiagnostic(s, type) {
+  const d = s.diagnostics;
+  d.eventCounts[type] = (d.eventCounts[type] || 0) + 1;
+  d.eventsTotal++;
+  d.lastEventAt = new Date().toISOString();
+  d.lastEventType = type;
+  const now = Date.now();
+  if (!d.lastLogAt[type] || now - d.lastLogAt[type] > 10000) {
+    d.lastLogAt[type] = now;
+    console.log(`[@${s.username}] diagnostic ${type} count=${d.eventCounts[type]}`);
+  }
+}
+function noteBusinessEvent(s, type, d) {
+  noteDiagnostic(s, `business:${type}`);
+  const identity = d && (d.user || d);
+  if (!identity || !(identity.uniqueId || d.uniqueId)) {
+    s.diagnostics.missingIdentity++;
+    if (s.diagnostics.missingIdentity <= 3) {
+      console.log(`[@${s.username}] ${type} event missing uniqueId; topKeys=${Object.keys(d || {}).slice(0, 20).join(',')}; userKeys=${Object.keys((d && d.user) || {}).slice(0, 20).join(',')}`);
+    }
+  }
+}
 
 function push(s, ev) {
   ev.id = s.nextId++;
@@ -74,12 +97,27 @@ function startConnection(s) {
   if (s.stopped) return;
   const conn = new TikTokLiveConnection(s.username, {});
   s.conn = conn;
+  // Connector diagnostics: log metadata/counts only; never log chat text or avatar payloads.
+  for (const eventName of ['websocketConnected', 'websocketData', 'rawData', 'decodedData']) {
+    conn.on(eventName, (data) => {
+      if (eventName === 'websocketConnected') s.diagnostics.wsConnectedAt = new Date().toISOString();
+      noteDiagnostic(s, `control:${eventName}`);
+    });
+  }
+  conn.on('connected', () => {
+    s.diagnostics.connectedAt = new Date().toISOString();
+    noteDiagnostic(s, 'control:connected');
+  });
+  conn.on('disconnected', () => noteDiagnostic(s, 'control:disconnected'));
+  conn.on('error', () => noteDiagnostic(s, 'control:error'));
   conn.on(WebcastEvent.MEMBER, async (d) => {
+    noteBusinessEvent(s, 'join', d);
     const { user, nickname } = who(d);
     if (!user) return;
     push(s, { type: 'join', user, nickname, avatarB64: await photoB64(s, avatarUrl(d.user || d)) });
   });
   conn.on(WebcastEvent.CHAT, async (d) => {
+    noteBusinessEvent(s, 'chat', d);
     const { user, nickname } = who(d);
     if (!user) return;
     push(s, {
@@ -89,6 +127,7 @@ function startConnection(s) {
     });
   });
   conn.on(WebcastEvent.LIKE, async (d) => {
+    noteBusinessEvent(s, 'like', d);
     const { user, nickname } = who(d);
     if (!user) return;
     push(s, {
@@ -99,6 +138,7 @@ function startConnection(s) {
     });
   });
   conn.on(WebcastEvent.GIFT, (d) => {
+    noteBusinessEvent(s, 'gift', d);
     // gifts with a streak send many messages: only report when the streak ends (or it is not a streak gift)
     const giftType = d.giftDetails && d.giftDetails.giftType;
     if (giftType === 1 && d.repeatEnd === false) return;
@@ -112,16 +152,18 @@ function startConnection(s) {
     });
   });
   conn.on(WebcastEvent.FOLLOW, (d) => {
+    noteBusinessEvent(s, 'follow', d);
     const { user, nickname } = who(d);
     push(s, { type: 'follow', user, nickname });
   });
   conn.on(WebcastEvent.SHARE, (d) => {
+    noteBusinessEvent(s, 'share', d);
     const { user, nickname } = who(d);
     push(s, { type: 'share', user, nickname });
   });
-  conn.on(WebcastEvent.STREAM_END, () => { s.live = false; });
-  conn.on(WebcastEvent.DISCONNECTED, () => { s.live = false; scheduleRetry(s); });
-  conn.on(WebcastEvent.ERROR, (e) => console.error(`[@${s.username}] error:`, e && e.message ? e.message : e));
+  conn.on(WebcastEvent.STREAM_END, () => { noteDiagnostic(s, 'control:stream_end'); s.live = false; });
+  conn.on(WebcastEvent.DISCONNECTED, () => { noteDiagnostic(s, 'control:disconnected'); s.live = false; scheduleRetry(s); });
+  conn.on(WebcastEvent.ERROR, (e) => { noteDiagnostic(s, 'control:webcast_error'); console.error(`[@${s.username}] error:`, e && e.message ? e.message : e); });
   conn.connect()
     .then(() => { s.live = true; console.log(`[@${s.username}] connected`); })
     .catch((e) => {
@@ -151,7 +193,7 @@ function stopSession(username) {
 function openSession(username) {
   let s = sessions.get(username);
   if (s) { s.lastPoll = Date.now(); return s; }
-  s = { username, conn: null, events: [], nextId: 1, live: false, lastPoll: Date.now(), stopped: false, retryTimer: null, photoCache: new Map() };
+  s = { username, conn: null, events: [], nextId: 1, live: false, lastPoll: Date.now(), stopped: false, retryTimer: null, photoCache: new Map(), diagnostics: { wsConnectedAt: null, connectedAt: null, lastEventAt: null, lastEventType: null, eventsTotal: 0, eventCounts: {}, lastLogAt: {}, missingIdentity: 0 } };
   sessions.set(username, s);
   startConnection(s);
   return s;
@@ -196,7 +238,7 @@ http.createServer(async (req, res) => {
       const since = Number(url.searchParams.get('since')) || 0;
       const events = s.events.filter((e) => e.id > since);
       const cursor = events.length ? events[events.length - 1].id : since;
-      return send(res, 200, { ok: true, live: s.live, cursor, events });
+      return send(res, 200, { ok: true, live: s.live, cursor, events, diagnostics: { wsConnectedAt: s.diagnostics.wsConnectedAt, connectedAt: s.diagnostics.connectedAt, lastEventAt: s.diagnostics.lastEventAt, lastEventType: s.diagnostics.lastEventType, eventsTotal: s.diagnostics.eventsTotal, eventCounts: s.diagnostics.eventCounts, missingIdentity: s.diagnostics.missingIdentity } });
     }
     if (req.method === 'POST' && url.pathname === '/disconnect') {
       const { username } = await readJson(req);
