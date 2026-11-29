@@ -79,11 +79,34 @@ async function photoB64(s, url) {
   }
 }
 function avatarUrl(user) {
-  const a = user && (user.profilePicture || user.avatarThumb || user.avatarMedium);
-  if (!a) return null;
-  if (Array.isArray(a.urls) && a.urls.length) return a.urls[0];
-  if (Array.isArray(a.url) && a.url.length) return a.url[0];
-  return typeof a === 'string' ? a : null;
+  if (!user || typeof user !== 'object') return null;
+
+  // TikTok connector v2/v3 protobuf User commonly exposes avatarThumb.urlList.
+  // Older/alternate payloads may expose profilePictureUrl(s), avatarMedium or url(s).
+  const candidates = [
+    user.avatarThumb,
+    user.avatarMedium,
+    user.avatarLarge,
+    user.profilePicture,
+    user.profilePictureUrl,
+    user.profilePictureUrls,
+    user.avatarUrl,
+  ];
+
+  for (const value of candidates) {
+    if (typeof value === 'string' && /^https?:\\/\\//i.test(value)) return value;
+    if (!value || typeof value !== 'object') continue;
+
+    for (const list of [value.urlList, value.urls, value.url, value.uriList]) {
+      if (Array.isArray(list)) {
+        const found = list.find((item) => typeof item === 'string' && /^https?:\\/\\//i.test(item));
+        if (found) return found;
+      }
+      if (typeof list === 'string' && /^https?:\\/\\//i.test(list)) return list;
+    }
+  }
+
+  return null;
 }
 
 function who(d) {
