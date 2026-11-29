@@ -1,0 +1,12 @@
+{
+  "name": "nightbites-tiktok-bridge",
+  "version": "1.0.0",
+  "description": "Bridge between TikTok LIVE and the Night Bites Roblox game",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "sharp": "^0.33.5",
+    "tiktok-live-connector": "^2.0.0"
+  }
+}
