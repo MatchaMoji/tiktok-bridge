@@ -87,6 +87,7 @@ function avatarUrl(payload) {
     const candidates = [
       user.profilePictureUrl,
       user.profilePictureUrls,
+      user.userDetails && user.userDetails.profilePictureUrls,
       user.avatarThumb,
       user.avatarMedium,
       user.avatarLarge,
@@ -96,6 +97,10 @@ function avatarUrl(payload) {
     for (const value of candidates) {
       if (typeof value === 'string' && /^https?:\/\//i.test(value)) return value;
       if (!value || typeof value !== 'object') continue;
+      if (Array.isArray(value)) {
+        const found = value.find((item) => typeof item === 'string' && /^https?:\/\//i.test(item));
+        if (found) return found;
+      }
       for (const list of [value.urlList, value.urls, value.url, value.uriList]) {
         if (Array.isArray(list)) {
           const found = list.find((item) => typeof item === 'string' && /^https?:\/\//i.test(item));
