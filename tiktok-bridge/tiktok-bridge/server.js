@@ -9,7 +9,7 @@
 //   GET  /health                                 no key needed, for hosting checks
 //
 // Event shapes sent to Roblox (see TikTokEventHandlers):
-//   { type: "join"|"chat"|"gift"|"follow"|"share", user, nickname, text, giftName, giftCount, diamonds, avatarB64 }
+//   { type: "join"|"chat"|"like"|"gift"|"follow"|"share", user, nickname, text, likeCount, totalLikeCount, giftName, giftCount, diamonds, avatarB64 }
 // avatarB64 = base64 of 32x32 RGBA pixels (4096 bytes) - the format ViewerWalkers expects.
 const http = require('http');
 const { TikTokLiveConnection, WebcastEvent } = require('tiktok-live-connector');
@@ -79,9 +79,24 @@ function startConnection(s) {
     if (!user) return;
     push(s, { type: 'join', user, nickname, avatarB64: await photoB64(s, avatarUrl(d.user || d)) });
   });
-  conn.on(WebcastEvent.CHAT, (d) => {
+  conn.on(WebcastEvent.CHAT, async (d) => {
     const { user, nickname } = who(d);
-    push(s, { type: 'chat', user, nickname, text: String(d.comment || '') });
+    if (!user) return;
+    push(s, {
+      type: 'chat', user, nickname,
+      text: String(d.comment || ''),
+      avatarB64: await photoB64(s, avatarUrl(d.user || d)),
+    });
+  });
+  conn.on(WebcastEvent.LIKE, async (d) => {
+    const { user, nickname } = who(d);
+    if (!user) return;
+    push(s, {
+      type: 'like', user, nickname,
+      likeCount: Number(d.likeCount ?? d.count ?? 1),
+      totalLikeCount: Number(d.totalLikeCount ?? d.total ?? 0),
+      avatarB64: await photoB64(s, avatarUrl(d.user || d)),
+    });
   });
   conn.on(WebcastEvent.GIFT, (d) => {
     // gifts with a streak send many messages: only report when the streak ends (or it is not a streak gift)
