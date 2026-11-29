@@ -11,7 +11,6 @@
 // Event shapes sent to Roblox (see TikTokEventHandlers):
 //   { type: "join"|"chat"|"gift"|"follow"|"share", user, nickname, text, giftName, giftCount, diamonds, avatarB64 }
 // avatarB64 = base64 of 32x32 RGBA pixels (4096 bytes) - the format ViewerWalkers expects.
-
 const http = require('http');
 const { TikTokLiveConnection, WebcastEvent } = require('tiktok-live-connector');
 const sharp = require('sharp');
@@ -21,7 +20,6 @@ const API_KEY = process.env.BRIDGE_API_KEY || '';
 const MAX_EVENTS = 300;          // events kept per live
 const IDLE_CLOSE_MS = 2 * 60e3;  // close a connection nobody polls for 2 minutes
 const RETRY_MS = 15e3;           // reconnect delay if the live is offline / drops
-
 if (!API_KEY) {
   console.error('Set BRIDGE_API_KEY first (same secret as TikTokConfig.ApiKey in the game).');
   process.exit(1);
@@ -35,7 +33,6 @@ function push(s, ev) {
   s.events.push(ev);
   if (s.events.length > MAX_EVENTS) s.events.splice(0, s.events.length - MAX_EVENTS);
 }
-
 // profile picture -> 32x32 RGBA -> base64 (null if anything fails; the game then shows a letter circle)
 async function photoB64(s, url) {
   if (!url) return null;
@@ -58,7 +55,6 @@ async function photoB64(s, url) {
     return null;
   }
 }
-
 function avatarUrl(user) {
   const a = user && (user.profilePicture || user.avatarThumb || user.avatarMedium);
   if (!a) return null;
@@ -74,12 +70,10 @@ function who(d) {
     nickname: String(u.nickname || d.nickname || u.uniqueId || d.uniqueId || ''),
   };
 }
-
 function startConnection(s) {
   if (s.stopped) return;
-  const conn = new TikTokLiveConnection(s.username);
+  const conn = new TikTokLiveConnection(s.username, {});
   s.conn = conn;
-
   conn.on(WebcastEvent.MEMBER, async (d) => {
     const { user, nickname } = who(d);
     if (!user) return;
@@ -113,7 +107,6 @@ function startConnection(s) {
   conn.on(WebcastEvent.STREAM_END, () => { s.live = false; });
   conn.on(WebcastEvent.DISCONNECTED, () => { s.live = false; scheduleRetry(s); });
   conn.on(WebcastEvent.ERROR, (e) => console.error(`[@${s.username}] error:`, e && e.message ? e.message : e));
-
   conn.connect()
     .then(() => { s.live = true; console.log(`[@${s.username}] connected`); })
     .catch((e) => {
@@ -131,7 +124,6 @@ function scheduleRetry(s) {
     startConnection(s);
   }, RETRY_MS);
 }
-
 function stopSession(username) {
   const s = sessions.get(username);
   if (!s) return;
@@ -141,7 +133,6 @@ function stopSession(username) {
   sessions.delete(username);
   console.log(`[@${username}] stopped`);
 }
-
 function openSession(username) {
   let s = sessions.get(username);
   if (s) { s.lastPoll = Date.now(); return s; }
@@ -150,7 +141,6 @@ function openSession(username) {
   startConnection(s);
   return s;
 }
-
 // free connections nobody is polling any more (game closed, host left)
 setInterval(() => {
   for (const [u, s] of sessions) if (Date.now() - s.lastPoll > IDLE_CLOSE_MS) stopSession(u);
@@ -162,7 +152,6 @@ function send(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
   res.end(body);
 }
-
 function readJson(req) {
   return new Promise((resolve) => {
     let raw = '';
@@ -172,12 +161,10 @@ function readJson(req) {
 }
 
 const okName = (n) => typeof n === 'string' && /^[\w.]{2,24}$/.test(n);
-
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (req.headers['x-api-key'] !== API_KEY) return send(res, 401, { ok: false, error: 'wrong api key' });
-
   try {
     if (req.method === 'POST' && url.pathname === '/connect') {
       const { username } = await readJson(req);
